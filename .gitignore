@@ -3,6 +3,7 @@
 .env.development
 .env.production
 
+*.swp
 *.log
 
 /secrets/
