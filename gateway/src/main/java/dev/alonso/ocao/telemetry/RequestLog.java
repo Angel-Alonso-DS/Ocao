@@ -1,11 +1,14 @@
+
 package dev.alonso.ocao.telemetry;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Instant;
+import java.util.Objects;
 import java.util.UUID;
 
 import dev.alonso.ocao.security.Project;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -16,145 +19,215 @@ import jakarta.persistence.JoinColumn;
 import jakarta.persistence.ManyToOne;
 import jakarta.persistence.PrePersist;
 import jakarta.persistence.Table;
+
+import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.PositiveOrZero;
+import jakarta.validation.constraints.Min;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Size;
 
 @Entity
 @Table(name = "request_logs")
 public class RequestLog {
+
+    private static final int COST_SCALE = 6;
+
     @Id
+    @Column(nullable = false, updatable = false)
     private UUID id;
-    @Column(name = "trace_id", nullable = false)
+
+    @NotNull
+    @Column(name = "trace_id", nullable = false, updatable = false)
     private UUID traceId;
+
+    @Size(max = 255)
     @Column(name = "model", length = 255)
     private String model;
+
+    @NotNull
     @Enumerated(EnumType.STRING)
     @Column(name = "cache_status", nullable = false, length = 16)
     private CacheStatus cacheStatus;
-    @Column(name = "pii_redacted_count", nullable = false)
-    private Integer piiRedactedCount = 0;
-    @Column(name = "prompt_tokens", nullable = false)
-    private Integer promptTokens = 0;
-    @Column(name = "completion_tokens", nullable = false)
-    private Integer completionTokens = 0;
-    @Column(name = "estimated_cost_usd", nullable = false, precision = 12, scale = 6)
+
     @PositiveOrZero
+    @Column(name = "pii_redacted_count", nullable = false)
+    private int piiRedactedCount;
+
+    @PositiveOrZero
+    @Column(name = "prompt_tokens", nullable = false)
+    private int promptTokens;
+
+    @PositiveOrZero
+    @Column(name = "completion_tokens", nullable = false)
+    private int completionTokens;
+
+    @NotNull
+    @PositiveOrZero
+    @Column(
+            name = "estimated_cost_usd",
+            nullable = false,
+            precision = 12,
+            scale = COST_SCALE
+    )
     private BigDecimal estimatedCostUsd;
+
+    @NotNull
+    @PositiveOrZero
     @Column(name = "latency_ms", nullable = false)
     private Integer latencyMs;
+
+    @NotNull
+    @Min(100)
+    @Max(599)
     @Column(name = "status_code", nullable = false)
     private Integer statusCode;
+
+    @NotNull
     @Column(name = "created_at", nullable = false, updatable = false)
     private Instant createdAt;
+
+    @NotNull
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "project_id", nullable = false)
     private Project project;
 
-    protected RequestLog() {}
+    protected RequestLog() {
+        // Required by JPA
+    }
 
-    private RequestLog(BuilderRequestLog builder) {
-        this.traceId = builder.traceId;
+    private RequestLog(Builder builder) {
+        this.traceId = Objects.requireNonNull(builder.traceId);
         this.model = builder.model;
-        this.cacheStatus = builder.cacheStatus;
+        this.cacheStatus = Objects.requireNonNull(builder.cacheStatus);
         this.piiRedactedCount = builder.piiRedactedCount;
         this.promptTokens = builder.promptTokens;
         this.completionTokens = builder.completionTokens;
-        this.estimatedCostUsd = builder.estimatedCostUsd;
-        this.latencyMs = builder.latencyMs;
-        this.statusCode = builder.statusCode;
-        this.project = builder.project;
+        this.estimatedCostUsd = normalizeCost(builder.estimatedCostUsd);
+        this.latencyMs = Objects.requireNonNull(builder.latencyMs);
+        this.statusCode = Objects.requireNonNull(builder.statusCode);
+        this.project = Objects.requireNonNull(builder.project);
     }
 
-    public static BuilderRequestLog builder() {
-        return new BuilderRequestLog();
+    public static Builder builder() {
+        return new Builder();
     }
 
-    public static class BuilderRequestLog {
+    private static BigDecimal normalizeCost(BigDecimal cost) {
+        return Objects.requireNonNull(cost)
+                .setScale(COST_SCALE, RoundingMode.HALF_UP);
+    }
+
+    public static class Builder {
+
         private UUID traceId;
         private String model;
         private CacheStatus cacheStatus;
-        private Integer piiRedactedCount;
-        private Integer promptTokens;
-        private Integer completionTokens;
-        private BigDecimal estimatedCostUsd;
+
+        private int piiRedactedCount = 0;
+        private int promptTokens = 0;
+        private int completionTokens = 0;
+
+        private BigDecimal estimatedCostUsd = BigDecimal.ZERO;
+
         private Integer latencyMs;
         private Integer statusCode;
         private Project project;
 
-
-        public BuilderRequestLog traceId(UUID traceId) {
+        public Builder traceId(UUID traceId) {
             this.traceId = traceId;
             return this;
         }
 
-        public BuilderRequestLog model(String model) {
+        public Builder model(String model) {
             this.model = model;
             return this;
         }
 
-        public BuilderRequestLog cacheStatus(CacheStatus cacheStatus) {
+        public Builder cacheStatus(CacheStatus cacheStatus) {
             this.cacheStatus = cacheStatus;
             return this;
         }
 
-        public BuilderRequestLog piiRedactedCount(Integer piiRedactedCount) {
-            this.piiRedactedCount = piiRedactedCount;
+        public Builder piiRedactedCount(int count) {
+            this.piiRedactedCount = count;
             return this;
         }
 
-        public BuilderRequestLog promptTokens(Integer promptTokens) {
-            this.promptTokens = promptTokens;
+        public Builder promptTokens(int tokens) {
+            this.promptTokens = tokens;
             return this;
         }
 
-        public BuilderRequestLog completionTokens(Integer completionTokens) {
-            this.completionTokens = completionTokens;
+        public Builder completionTokens(int tokens) {
+            this.completionTokens = tokens;
             return this;
         }
 
-        public BuilderRequestLog estimatedCostUsd(BigDecimal estimatedCostUsd) {
-            this.estimatedCostUsd = estimatedCostUsd;
+        public Builder estimatedCostUsd(BigDecimal cost) {
+            this.estimatedCostUsd = cost;
             return this;
         }
 
-        public BuilderRequestLog latencyMs(Integer latencyMs) {
+        public Builder latencyMs(int latencyMs) {
             this.latencyMs = latencyMs;
             return this;
         }
 
-        public BuilderRequestLog statusCode(Integer statusCode) {
+        public Builder statusCode(int statusCode) {
             this.statusCode = statusCode;
             return this;
         }
 
-        public BuilderRequestLog project(Project project) {
+        public Builder project(Project project) {
             this.project = project;
             return this;
         }
 
         public RequestLog build() {
-            if (this.traceId == null) throw new IllegalArgumentException("'traceId' debe de tener un valor valido");
-            if (this.cacheStatus == null) throw new IllegalArgumentException("'cacheStatus' debe de tener un valor valido");
-            if (this.latencyMs == null) throw new IllegalArgumentException("'latencyMs' debe de tener un valor valido");
-            if (this.statusCode == null) throw new IllegalArgumentException("'statusCode' debe de tener un valor valido");
-            if (this.project == null) throw new IllegalArgumentException("'project' debe de tener un valor valido");
 
+            validateNonNegative("piiRedactedCount", piiRedactedCount);
+            validateNonNegative("promptTokens", promptTokens);
+            validateNonNegative("completionTokens", completionTokens);
 
-            if (this.estimatedCostUsd == null) this.estimatedCostUsd = BigDecimal.ZERO.setScale(6, RoundingMode.HALF_UP);
-            if (this.piiRedactedCount == null) this.piiRedactedCount = 0;
-            if (this.promptTokens == null) this.promptTokens = 0;
-            if (this.completionTokens == null) this.completionTokens = 0;
+            if (latencyMs == null || latencyMs < 0) {
+                throw new IllegalArgumentException(
+                        "latencyMs debe ser mayor o igual a cero"
+                );
+            }
+
+            if (statusCode == null || statusCode < 100 || statusCode > 599) {
+                throw new IllegalArgumentException(
+                        "statusCode debe estar entre 100 y 599"
+                );
+            }
+
+            if (estimatedCostUsd == null || estimatedCostUsd.signum() < 0) {
+                throw new IllegalArgumentException(
+                        "estimatedCostUsd debe ser mayor o igual a cero"
+                );
+            }
 
             return new RequestLog(this);
         }
 
+        private static void validateNonNegative(String field, int value) {
+            if (value < 0) {
+                throw new IllegalArgumentException(
+                        field + " debe ser mayor o igual a cero"
+                );
+            }
+        }
     }
 
     @PrePersist
-    void prePersist() {
-        if (id == null)
+    private void prePersist() {
+        if (id == null) {
             id = UUID.randomUUID();
-        if (createdAt == null)
+        }
+
+        if (createdAt == null) {
             createdAt = Instant.now();
+        }
     }
 
     public UUID getId() {
@@ -173,15 +246,15 @@ public class RequestLog {
         return cacheStatus;
     }
 
-    public Integer getPiiRedactedCount() {
+    public int getPiiRedactedCount() {
         return piiRedactedCount;
     }
 
-    public Integer getPromptTokens() {
+    public int getPromptTokens() {
         return promptTokens;
     }
 
-    public Integer getCompletionTokens() {
+    public int getCompletionTokens() {
         return completionTokens;
     }
 
