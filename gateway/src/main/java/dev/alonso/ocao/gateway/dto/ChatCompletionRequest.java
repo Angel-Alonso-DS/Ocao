@@ -11,7 +11,8 @@ import java.util.List;
 
 public record ChatCompletionRequest(
     String model,
-    @NotEmpty(message = "Debe de contener mensajes la petición") @Valid List<ChatMessage> messages,
+    @NotEmpty(message = "Debe de contener mensajes la petición")
+    List<@Valid ChatMessage> messages,
     @DecimalMin("0.0") @DecimalMax("2.0") Double temperature,
     @JsonProperty("max_tokens") @Positive Integer maxTokens) {
 }

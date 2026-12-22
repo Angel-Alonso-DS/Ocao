@@ -5,13 +5,15 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import tools.jackson.databind.ObjectMapper;
 
 import java.io.IOException;
-import java.security.NoSuchAlgorithmException;
 import java.util.Optional;
+
+import static dev.alonso.ocao.utils.Constants.PROJECT_ATTR;
 
 @Component
 public class ApiKeyAuthFilter extends OncePerRequestFilter {
@@ -31,9 +33,10 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
     }
 
     @Override
-    protected void doFilterInternal(HttpServletRequest request,
-                                    HttpServletResponse response,
-                                    FilterChain filterChain)
+    protected void doFilterInternal(
+            HttpServletRequest request,
+            @NonNull HttpServletResponse response,
+            @NonNull FilterChain filterChain)
             throws ServletException, IOException {
 
         String authHeader = request.getHeader("Authorization");
@@ -50,12 +53,8 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
             return;
         }
 
-        String hash = null;
-        try {
-            hash = ApiKeyHasher.hash(apiKey);
-        } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
-        }
+        String hash = ApiKeyHasher.hash(apiKey);
+
         Optional<Project> opt = projectRepository.findByApiKeyHash(hash);
 
         if (opt.isEmpty() || !opt.get().isActive()) {
@@ -64,7 +63,7 @@ public class ApiKeyAuthFilter extends OncePerRequestFilter {
         }
 
         // Válida → disponible para el controller sin re-consultar BD
-        request.setAttribute("authenticatedProject", opt.get());
+        request.setAttribute(PROJECT_ATTR, opt.get());
         filterChain.doFilter(request, response);
     }
 
