@@ -35,7 +35,7 @@ public class Project {
   private BigDecimal monthlyBudgetUsd;
 
   @Column(name = "is_active", nullable = false)
-  private Boolean isActive;
+  private boolean isActive = true;
 
   @Column(name = "created_at", nullable = false, updatable = false)
   private Instant createdAt;
@@ -48,7 +48,28 @@ public class Project {
       createdAt = Instant.now();
   }
 
-  public boolean isActive() {
+  public UUID getId(){
+    return id;
+  }
+  public String getName(){
+    return name;
+  }
+  public String getApiKeyHash(){
+    return apiKeyHash;
+  }
+  public String getKeyPrefix(){
+    return keyPrefix;
+  }
+  public Integer getRateLimitRpm(){
+    return rateLimitRpm;
+  }
+  public BigDecimal getMonthlyBudgetUsd(){
+    return monthlyBudgetUsd;
+  }
+  public boolean isActive(){
     return isActive;
+  }
+  public Instant getCreatedAt(){
+    return createdAt;
   }
 }
