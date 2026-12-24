@@ -1,6 +1,9 @@
 package dev.alonso.ocao.exception;
 
 import dev.alonso.ocao.gateway.dto.ApiError;
+import dev.alonso.ocao.ratelimit.BudgetExceededException;
+import dev.alonso.ocao.ratelimit.RateLimitExceededException;
+import dev.alonso.ocao.ratelimit.RateLimiterUnavailableException;
 import org.jspecify.annotations.NonNull;
 import org.springframework.ai.retry.NonTransientAiException;
 import org.springframework.http.HttpStatus;
@@ -18,10 +21,13 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import static dev.alonso.ocao.utils.Constants.RETRY_AFTER_HEADER;
+
 
 @RestControllerAdvice
 public class GlobalExceptionHandler {
     private static final Logger log = LoggerFactory.getLogger(GlobalExceptionHandler.class);
+
     private @NonNull ResponseEntity<ApiError> build(HttpStatus status, String message, String type, String code) {
         return ResponseEntity.status(status).body(
                 new ApiError(new ApiError.ErrorDetail(message, type, code)));
@@ -59,6 +65,7 @@ public class GlobalExceptionHandler {
                 "No se pudo conectar con el servicio de inferencia (Ollama). Verifica que esté en ejecución.",
                 "server_error", "upstream_unavailable");
     }
+
     @ExceptionHandler(HttpRequestMethodNotSupportedException.class)
     public ResponseEntity<ApiError> handleHttpRequestMethodNotSupported(HttpRequestMethodNotSupportedException ex) {
         return build(HttpStatus.METHOD_NOT_ALLOWED,
@@ -66,9 +73,39 @@ public class GlobalExceptionHandler {
     }
 
     @ExceptionHandler(NoResourceFoundException.class)
-    public  ResponseEntity<ApiError> handleNoResourceFoundException(NoResourceFoundException ex) {
+    public ResponseEntity<ApiError> handleNoResourceFoundException(NoResourceFoundException ex) {
         return build(HttpStatus.NOT_FOUND,
                 "Recurso no encontrado.", "invalid_request_error", "not_found");
+    }
+
+    @ExceptionHandler(RateLimiterUnavailableException.class)
+    public ResponseEntity<ApiError> handleRateLimiterUnavailableException(RateLimiterUnavailableException ex) {
+        log.error("Rate limiter unavailable (fail-closed)", ex);
+        return build(HttpStatus.SERVICE_UNAVAILABLE,
+                "El servicio de control de límites no está disponible temporalmente. Inténtalo de nuevo.",
+                "server_error",
+                "rate_limiter_unavailable");
+    }
+
+    @ExceptionHandler(RateLimitExceededException.class)
+    public ResponseEntity<ApiError> handleRateLimitExceededException(RateLimitExceededException ex) {
+        log.warn("Rate limit exceeded: {}", ex.getMessage());
+        return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
+                .header(RETRY_AFTER_HEADER, String.valueOf(ex.getRetryAfterSeconds()))
+                .body(new ApiError(new ApiError.ErrorDetail(
+                        "Se ha excedido el límite de peticiones por minuto.",
+                        "rate_limit_error",
+                        "rate_limit_exceeded"
+                )));
+    }
+
+    @ExceptionHandler(BudgetExceededException.class)
+    public ResponseEntity<ApiError> handleBudgetExceededException(BudgetExceededException ex) {
+        log.warn("Budget exceeded: {}", ex.getMessage());
+        return build(HttpStatus.TOO_MANY_REQUESTS,
+                "Se ha agotado el presupuesto mensual asignado a este proyecto.",
+                "insufficient_quota",
+                "budget_exceeded");
     }
 
     @ExceptionHandler(NonTransientAiException.class)

@@ -1,0 +1,17 @@
+package dev.alonso.ocao.config;
+
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.redis.core.script.DefaultRedisScript;
+
+@Configuration
+public class RedisScriptConfig {
+    @Bean
+    public DefaultRedisScript<Long> redisExpireExecute() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource("scripts/rate_limit_window.lua"));
+        script.setResultType(Long.class);
+        return script;
+    }
+}
