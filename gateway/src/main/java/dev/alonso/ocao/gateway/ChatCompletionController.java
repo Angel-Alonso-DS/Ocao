@@ -2,7 +2,13 @@ package dev.alonso.ocao.gateway;
 
 import dev.alonso.ocao.gateway.dto.ChatCompletionRequest;
 import dev.alonso.ocao.gateway.dto.ChatCompletionResponse;
+import dev.alonso.ocao.ratelimit.BudgetExceededException;
+import dev.alonso.ocao.ratelimit.RateLimitExceededException;
+import dev.alonso.ocao.ratelimit.RateLimitResult;
+import dev.alonso.ocao.ratelimit.RateLimiterService;
+import dev.alonso.ocao.ratelimit.RateLimiterUnavailableException;
 import dev.alonso.ocao.security.Project;
+import dev.alonso.ocao.telemetry.BudgetService;
 import dev.alonso.ocao.telemetry.CacheStatus;
 import dev.alonso.ocao.telemetry.CostCalculatorService;
 import dev.alonso.ocao.telemetry.RequestLog;
@@ -27,14 +33,21 @@ import static dev.alonso.ocao.utils.Constants.*;
 @RestController
 public class ChatCompletionController {
     private static final Logger log = LoggerFactory.getLogger(ChatCompletionController.class);
+
     private final LlmRoutingService llmRoutingService;
+    private final RateLimiterService rateLimiterService;
+    private final BudgetService budgetService;
     private final CostCalculatorService costCalculatorService;
     private final RequestLogService requestLogService;
 
     public ChatCompletionController(LlmRoutingService llmRoutingService,
+                                    RateLimiterService rateLimiterService,
+                                    BudgetService budgetService,
                                     CostCalculatorService costCalculatorService,
                                     RequestLogService requestLogService) {
         this.llmRoutingService = llmRoutingService;
+        this.rateLimiterService = rateLimiterService;
+        this.budgetService = budgetService;
         this.costCalculatorService = costCalculatorService;
         this.requestLogService = requestLogService;
     }
@@ -44,26 +57,35 @@ public class ChatCompletionController {
             @Valid @RequestBody ChatCompletionRequest request,
             @RequestAttribute(PROJECT_ATTR) Project project,
             HttpServletResponse httpResponse) {
+
         UUID traceId = UUID.randomUUID();
         long startNanos = System.nanoTime();
-
         httpResponse.setHeader(TRACE_ID_HEADER, traceId.toString());
 
         try {
-            ChatCompletionResponse response = llmRoutingService.ask(request);
-            final int latencyMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
-            final String model = response.model();
-            final Integer promptTokens = response.usage().promptTokens();
-            final Integer completionTokens = response.usage().completionTokens();
+            RateLimitResult limitResult = rateLimiterService.checkLimit(
+                    project.getId(), project.getRateLimitRpm()
+            );
+            httpResponse.setHeader(RATE_LIMIT_LIMIT_HEADER, String.valueOf(limitResult.limit()));
+            httpResponse.setHeader(RATE_LIMIT_REMAINING_HEADER, String.valueOf(limitResult.remaining()));
 
-            final BigDecimal cost = costCalculatorService.calculateCost(
-                    model,
-                    promptTokens,
-                    completionTokens,
-                    CacheStatus.MISS
+            if (!limitResult.allowed()) {
+                throw new RateLimitExceededException(limitResult.retryAfterSeconds());
+            }
+
+            budgetService.checkBudget(project);
+
+            ChatCompletionResponse response = llmRoutingService.ask(request);
+            int latencyMs = elapsedMs(startNanos);
+
+            String model = response.model();
+            int promptTokens = response.usage().promptTokens();
+            int completionTokens = response.usage().completionTokens();
+            BigDecimal cost = costCalculatorService.calculateCost(
+                    model, promptTokens, completionTokens, CacheStatus.MISS
             );
 
-            final RequestLog requestLog = RequestLog.builder()
+            saveLogSafely(RequestLog.builder()
                     .traceId(traceId)
                     .project(project)
                     .model(model)
@@ -73,42 +95,49 @@ public class ChatCompletionController {
                     .estimatedCostUsd(cost)
                     .latencyMs(latencyMs)
                     .statusCode(200)
-                    .build();
-            try {
-                requestLogService.save(requestLog);
-            } catch (Exception logEx) {
-                log.error("Failed to persist request log (traceId={})", traceId, logEx);
-            }
+                    .build());
 
             return ResponseEntity.ok()
                     .header(CACHE_STATUS_HEADER, CacheStatus.MISS.name())
                     .body(response);
+
+        } catch (RateLimiterUnavailableException ex) {
+            saveBypassLog(traceId, project, request.model(), startNanos, 503);
+            throw ex;
+        } catch (RateLimitExceededException | BudgetExceededException ex) {
+            saveBypassLog(traceId, project, request.model(), startNanos, 429);
+            throw ex;
         } catch (NonTransientAiException | RestClientException | IllegalStateException ex) {
             int statusCode = (ex instanceof NonTransientAiException
                     && ex.getMessage() != null
                     && ex.getMessage().contains("HTTP 404"))
                     ? 404
                     : 502;
-
-            int latencyMs = (int) ((System.nanoTime() - startNanos) / 1_000_000);
-
-            RequestLog requestLog = RequestLog.builder()
-                    .traceId(traceId)
-                    .project(project)
-                    .model(request.model())
-                    .cacheStatus(CacheStatus.BYPASS)
-                    .latencyMs(latencyMs)
-                    .statusCode(statusCode)
-                    .build();
-
-            try {
-                requestLogService.save(requestLog);
-            } catch (Exception logEx) {
-                log.error("Failed to persist request log (traceId={})", traceId, logEx);
-            }
-
+            saveBypassLog(traceId, project, request.model(), startNanos, statusCode);
             throw ex;
         }
+    }
 
+    private void saveBypassLog(UUID traceId, Project project, String model, long startNanos, int statusCode) {
+        saveLogSafely(RequestLog.builder()
+                .traceId(traceId)
+                .project(project)
+                .model(model)
+                .cacheStatus(CacheStatus.BYPASS)
+                .latencyMs(elapsedMs(startNanos))
+                .statusCode(statusCode)
+                .build());
+    }
+
+    private void saveLogSafely(RequestLog requestLog) {
+        try {
+            requestLogService.save(requestLog);
+        } catch (Exception logEx) {
+            log.error("Failed to persist request log (traceId={})", requestLog.getTraceId(), logEx);
+        }
+    }
+
+    private int elapsedMs(long startNanos) {
+        return (int) ((System.nanoTime() - startNanos) / 1_000_000);
     }
 }
